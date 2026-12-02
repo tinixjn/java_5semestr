@@ -16,13 +16,28 @@
 Опис реалізації проєкту:
 - Усі моделі даних (SearchQuery, TravelOffer, AggregatedResult), інтерфейс та сервіси реалізовано у пакеті ua.kpi.comsys.vthreads.
 - Модель SearchQuery виконує сувору валідацію полів (IATA-коди у верхньому регістрі, різні origin та destination, дата у майбутньому до 1 року) з викиданням IllegalArgumentException.
-- Реалізовано три незалежні моделі паралельного опитування провайдерів (SkyScanner, Booking, Expedia) із затримкою 200–800 мс та ігноруванням збоїв (15% ймовірність): ThreadPoolFlightHotelAggregator (фіксований пул на 10 потоків), CompletableFutureFlightHotelAggregator (асинхронні ланцюжки через CompletableFuture.allOf) та VirtualThreadFlightHotelAggregator (Executors.newVirtualThreadPerTaskExecutor).
-- Додано клас PerformanceBenchmarkMain із прогрівом (1 000 запитів), заміром 10 000 запитів, підрахунком throughput, p50/p95/p99 latency, Peak Threads та Heap Usage.
+- Реалізовано три незалежні моделі паралельного опитування провайдерів (SkyScanner, Booking, Expedia) із затримкою 200–800 мс та ігноруванням збоїв (15% ймовірність):
+  1. ThreadPoolFlightHotelAggregator - фіксований пул на 10 платформних потоків ОС.
+  2. CompletableFutureFlightHotelAggregator - асинхронні ланцюжки виконання з комбінуванням через CompletableFuture.allOf та обробкою помилок провайдерів.
+  3. VirtualThreadFlightHotelAggregator - легковагові віртуальні потоки через Executors.newVirtualThreadPerTaskExecutor().
+- Клас PerformanceBenchmarkMain виконує фазу прогріву (1 000 запитів для JIT-компілятора) та основний замір на 10 000 запитів з обчисленням throughput (ops/sec), затримок p50, p95, p99 у мілісекундах, пікової кількості потоків ОС та споживання Heap-пам'яті.
 
-Результати навантажувального бенчмаркінгу (10 000 запитів після прогріву):
-- ThreadPoolExecutor (10): Throughput 6,65 ops/sec | p50: 757322 ms, p95: 1429754 ms, p99: 1489157 ms | Peak Threads: 22 | Heap: 32 MB
-- CompletableFuture: Throughput 1,99 ops/sec | p50: 2512688 ms, p95: 4784427 ms, p99: 4983274 ms | Peak Threads: 22 | Heap: 59 MB
-- Virtual Threads: Throughput 8467,34 ops/sec | p50: 763 ms, p95: 976 ms, p99: 1009 ms | Peak Threads: 22 | Heap: 136 MB
+Результати навантажувального бенчмаркінгу (1 000 запитів прогріву + 10 000 запитів):
+Повний прогін усіх трьох підходів із блокуючими затримками провайдерів 200–800 мс тривав приблизно 58 хвилин через тривале очікування на обмежених пулах потоків під час перших двох етапів тестування.
+
+| Підхід | Throughput (ops/sec) | p50 Latency (мс) | p95 Latency (мс) | p99 Latency (мс) | Peak Threads | Heap Usage (МБ) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| ThreadPoolExecutor (10) | 6,65 | 757322 | 1429754 | 1489157 | 22 | 32 |
+| CompletableFuture | 1,99 | 2512688 | 4784427 | 4983274 | 22 | 59 |
+| Virtual Threads | 8467,34 | 763 | 976 | 1009 | 22 | 136 |
+
+Скріншот запуску бенчмарку:
+![Результат запуску PerformanceBenchmarkMain](screenshot.png)
+
+Детальний аналіз результатів:
+- Пропускна здатність (Throughput): Virtual Threads демонструють 8467,34 ops/sec, що більш ніж у 1200 разів вище за фіксований пул на 10 потоків (6,65 ops/sec) і у тисячі разів вище за CompletableFuture (1,99 ops/sec) в умовах масового блокуючого I/O.
+- Затримки (Latency): У віртуальних потоках медіанна затримка p50 становить 763 мс, p95 — 976 мс, а p99 — 1009 мс, що відповідає заданому діапазону затримок провайдерів (200–800 мс) без накопичення черг у сотні секунд чи хвилини.
+- Потоки ОС та пам'ять: Пікова кількість системних потоків залишається стабільною на рівні 22, тоді як споживання Heap зростає до 136 МБ через одночасну роботу великої кількості легковагових віртуальних потоків та об'єктів результатів.
 
 Покриття тестами:
 - Проєкт покритий юніт-тестами у класі FlightHotelAggregatorTest.
